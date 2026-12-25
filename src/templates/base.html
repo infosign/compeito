@@ -78,7 +78,9 @@
         });
     }
     // Flash the button so both paths report an outcome — silence used to be
-    // indistinguishable from a broken button.
+    // indistinguishable from a broken button. The messages are translated
+    // server-side and read from data attributes on <body>, which stays in place
+    // when HTMX swaps a fragment.
     function flashCopyResult(btn, ok) {
         if (btn.dataset.copyFlashTimer) {
             clearTimeout(Number(btn.dataset.copyFlashTimer));
@@ -88,7 +90,7 @@
             btn.dataset.copyTitle = btn.getAttribute('title') || '';
             btn.dataset.copyRestingColor = btn.classList.contains('text-stone-500') ? 'text-stone-500' : 'text-stone-400';
         }
-        btn.setAttribute('title', ok ? 'Copied' : 'Copy failed');
+        btn.setAttribute('title', ok ? document.body.dataset.copyDoneLabel : document.body.dataset.copyFailedLabel);
         btn.classList.remove('text-stone-400', 'text-stone-500');
         btn.classList.add(ok ? 'text-violet-600' : 'text-red-600');
         btn.dataset.copyFlashTimer = setTimeout(function() {
@@ -248,7 +250,7 @@
     }, true);
     </script>
 </head>
-<body class="bg-stone-50 min-h-screen">
+<body class="bg-stone-50 min-h-screen" data-copy-done-label="{{ t("copy_done") }}" data-copy-failed-label="{{ t("copy_failed") }}">
     <header class="bg-gradient-to-r from-violet-50 via-white to-pink-50 border-b border-violet-100/60">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
             {% block breadcrumb %}{% endblock %}

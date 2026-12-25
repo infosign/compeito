@@ -3,6 +3,7 @@
 import uuid
 from datetime import datetime, timezone
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.cf_association import CFAssociation
@@ -439,6 +440,47 @@ class TestUriDetailPage:
         # single quote into &#39; inside the data-copy attribute).
         assert "'); fetch(" not in resp.text
         assert "fetch(&#39;//evil.example&#39;)" in resp.text  # rendered, but inert
+
+    @pytest.mark.parametrize(
+        ("lang", "copy", "done", "failed"),
+        [
+            ("en", "Copy", "Copied", "Copy failed"),
+            ("ja", "コピー", "コピーしました", "コピーに失敗しました"),
+        ],
+    )
+    async def test_copy_button_labels_follow_ui_language(
+        self,
+        db_client,
+        tenant: Tenant,
+        sample_document: CFDocument,
+        lang: str,
+        copy: str,
+        done: str,
+        failed: str,
+    ):
+        """The button title is translated in full pages and HTMX fragments; the
+        outcome messages reach the script through <body> data attributes."""
+        headers = {"Accept-Language": lang}
+        ident = sample_document.identifier
+        tree_url = f"/{tenant.id}/cftree/doc/{ident}"
+        body_attrs = f'data-copy-done-label="{done}" data-copy-failed-label="{failed}"'
+
+        for url in (f"/{tenant.id}/uri/{ident}", tree_url):
+            page = await db_client.get(url, headers=headers)
+            assert page.status_code == 200
+            assert f'title="{copy}"' in page.text
+            assert body_attrs in page.text
+
+        fragment = await db_client.get(f"{tree_url}/document", headers=headers)
+        assert fragment.status_code == 200
+        assert "<body" not in fragment.text
+        assert f'title="{copy}"' in fragment.text
+
+        # Pages without copy buttons share base.html and must render too.
+        for url, status in (("/", 200), (f"/{tenant.id}/", 200), (f"/{tenant.id}/uri/{uuid.uuid4()}", 404)):
+            page = await db_client.get(url, headers=headers)
+            assert page.status_code == status
+            assert body_attrs in page.text
 
     async def test_cf_item_extensions_rendered(
         self,

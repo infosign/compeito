@@ -1,6 +1,6 @@
 """Tests for i18n module."""
 
-from src.i18n import detect_lang_from_env, get_translator, parse_accept_language
+from src.i18n import _MESSAGES, detect_lang_from_env, get_translator, parse_accept_language
 
 
 class TestParseAcceptLanguage:
@@ -77,6 +77,11 @@ class TestGetTranslator:
         for key in keys:
             assert t_ja(key) != key, f"Missing ja translation for '{key}'"
             assert t_en(key) != key, f"Missing en translation for '{key}'"
+
+    def test_web_catalogs_have_identical_keys(self):
+        """A key missing from one catalog silently falls back to English (or to
+        the raw key), so compare the whole key sets."""
+        assert _MESSAGES["ja"].keys() == _MESSAGES["en"].keys()
 
     def test_placeholder_substitution(self):
         t = get_translator("en")
