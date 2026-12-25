@@ -2,7 +2,9 @@
 
 import uuid
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.cf_association import CFAssociation
@@ -20,6 +22,42 @@ from src.models.tenant import Tenant
 from src.services import uri_service
 
 NOW = datetime(2025, 1, 1, tzinfo=timezone.utc)
+
+
+class _CopyMarkup(HTMLParser):
+    """Collects what the copy-button tests look at: the <body> attributes, the
+    attributes of each copy button, and the inline script source."""
+
+    def __init__(self, html: str):
+        super().__init__()
+        self.body: dict[str, str | None] | None = None
+        self.buttons: list[dict[str, str | None]] = []
+        self.script = ""
+        self._in_script = False
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "body":
+            self.body = attributes
+        elif tag == "button" and "copy-btn" in (attributes.get("class") or "").split():
+            self.buttons.append(attributes)
+        self._in_script = tag == "script"
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self._in_script = False
+
+    def handle_data(self, data):
+        if self._in_script:
+            self.script += data
+
+    @property
+    def icon_button_titles(self) -> set[str | None]:
+        """Titles of the icon-only buttons. Header chips are left out: their
+        title is the value being copied, not a translated label."""
+        return {b.get("title") for b in self.buttons if b.get("title") != b.get("data-copy")}
 
 
 # ---------------------------------------------------------------------------
@@ -439,6 +477,59 @@ class TestUriDetailPage:
         # single quote into &#39; inside the data-copy attribute).
         assert "'); fetch(" not in resp.text
         assert "fetch(&#39;//evil.example&#39;)" in resp.text  # rendered, but inert
+
+    @pytest.mark.parametrize(
+        ("lang", "copy", "done", "failed"),
+        [
+            ("en", "Copy", "Copied", "Copy failed"),
+            ("ja", "コピー", "コピーしました", "コピーに失敗しました"),
+        ],
+    )
+    async def test_copy_button_labels_follow_ui_language(
+        self,
+        db_client,
+        tenant: Tenant,
+        sample_document: CFDocument,
+        lang: str,
+        copy: str,
+        done: str,
+        failed: str,
+    ):
+        """The button title is translated in full pages and HTMX fragments; the
+        outcome messages reach the script through <body> data attributes."""
+        headers = {"Accept-Language": lang}
+        ident = sample_document.identifier
+        tree_url = f"/{tenant.id}/cftree/doc/{ident}"
+
+        def assert_outcome_labels(page: _CopyMarkup):
+            assert page.body is not None
+            assert page.body.get("data-copy-done-label") == done
+            assert page.body.get("data-copy-failed-label") == failed
+            # There is no JS test runner, so check the source: the script reads
+            # the labels from <body> and hard-codes no wording of its own.
+            assert "document.body.dataset.copyDoneLabel" in page.script
+            assert "document.body.dataset.copyFailedLabel" in page.script
+            for wording in ("Copied", "Copy failed", done, failed):
+                assert wording not in page.script
+
+        for url in (f"/{tenant.id}/uri/{ident}", tree_url):
+            resp = await db_client.get(url, headers=headers)
+            assert resp.status_code == 200
+            page = _CopyMarkup(resp.text)
+            assert page.icon_button_titles == {copy}
+            assert_outcome_labels(page)
+
+        resp = await db_client.get(f"{tree_url}/document", headers=headers)
+        assert resp.status_code == 200
+        fragment = _CopyMarkup(resp.text)
+        assert fragment.body is None
+        assert fragment.icon_button_titles == {copy}
+
+        # Pages without copy buttons share base.html and must render too.
+        for url, status in (("/", 200), (f"/{tenant.id}/", 200), (f"/{tenant.id}/uri/{uuid.uuid4()}", 404)):
+            resp = await db_client.get(url, headers=headers)
+            assert resp.status_code == status
+            assert_outcome_labels(_CopyMarkup(resp.text))
 
     async def test_cf_item_extensions_rendered(
         self,
